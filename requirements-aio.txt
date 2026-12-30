@@ -1,0 +1,7 @@
+# Headless dependencies needed by RySRT, without Qt or desktop packaging.
+-r requirements-translation.txt
+streamlit>=1.37,<2
+numpy<2.4
+sounddevice
+requests
+scipy
