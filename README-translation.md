@@ -91,3 +91,113 @@ Japanese cues are translated individually, without cross-cue context; review
 proper names, idioms and long dialogue. The existing RySRT file recognizer
 loads decoded audio into RAM. No GPU is needed; CPU must support CT2 INT8
 and the TinyASR build. The first installation downloads models and packages.
+
+## Generate English subtitles for one video
+
+Run the single-video launcher from any working directory:
+
+```bash
+/home/ubuntu/Ry-SRT/subtitle_en.sh /path/to/movie.mp4 --dry-run
+/home/ubuntu/Ry-SRT/subtitle_en.sh /path/to/movie.mp4
+/home/ubuntu/Ry-SRT/subtitle_en.sh "/path/to/my movie.mkv" --threads 4
+/home/ubuntu/Ry-SRT/subtitle_en.sh --help
+```
+
+It processes only the supplied video, reuses `movie.ja.srt` when available,
+and writes `movie.en.srt` beside the video with the short-cue strategy described
+below. Matching English sidecars or embedded English subtitles cause a skip.
+Existing files are never overwritten. Dry-run performs discovery checks without
+writing files or loading models. The single-video and recursive launchers share
+the same dependency checks, log directory, cancellation handling, and lock, so
+they cannot run simultaneously in the same checkout. No transcription starts
+until you run the command yourself.
+
+## Recursively generate missing English subtitles
+
+The batch launcher uses the standalone TinyASR **C API v10** adapter described in
+`AGENTS.md`, followed by the local CT2 Japanese-to-English translator. It does
+not use the desktop wrapper. Run it manually from any working directory:
+
+```bash
+/home/ubuntu/Ry-SRT/subtitle_all_en.sh --dry-run
+/home/ubuntu/Ry-SRT/subtitle_all_en.sh
+/home/ubuntu/Ry-SRT/subtitle_all_en.sh /another/video/folder --threads 4
+```
+
+The default folder is `/nas/SR`, including every child directory. It scans MP4,
+MKV, AVI, MOV, M4V, WMV, WebM, TS and M2TS files, case-insensitively; skips macOS
+`._*` metadata; and does not follow directory symlinks. Dry-run probes media but
+writes no files and loads no models.
+
+A nonempty matching English-labelled SRT/ASS/SSA/VTT sidecar (for example
+`movie.en.srt`, `movie-eng.srt`, `movie.English.ass`, or
+`movie.en-US.forced.srt`) or an embedded subtitle stream tagged `en`/`eng`
+(including regional tags) causes a skip. Unlabelled `movie.srt`, words in the
+video filename, and burned-in subtitles do not establish English availability.
+The script assumes Japanese speech for every video that needs generation.
+
+An existing nonempty `movie.ja.srt` is reused. Otherwise it transcribes the first
+audio stream to that file. Before translation, Japanese cues are shortened in
+memory using the same strategy as `tools/shorten_ja_srt.py`: 20 characters per
+line, two lines per cue, and five seconds per cue. Japanese display lines are
+joined without inserted spaces before translation. English output is wrapped at
+42 characters per line and split further when it exceeds two lines. Ordinary
+English words stay intact; words longer than 42 characters are wrapped.
+
+The result is written to `movie.en.srt`; the original `movie.ja.srt` is unchanged.
+Split cues receive equal portions of their original duration, with original
+outer boundaries and gaps preserved. Their internal speech alignment is
+approximate. The per-video log reports cue counts and any limit exceptions when
+there is too little text or time to split into nonempty, positive-duration cues.
+Existing English files are still skipped; this does not shorten them retroactively.
+
+Both files stay beside the video. Publication uses Linux atomic
+no-replace rename, rather than the legacy translator CLI's hard-link writer.
+Existing outputs are never overwritten. Empty outputs and existing partials
+require manual review; move them aside before retrying. There is no automatic
+resume. Japanese subtitles remain available if translation fails.
+
+The launcher defaults to `.venv/bin/python`; override it with an absolute
+`RYSRT_PYTHON` path if needed. Translation uses the same Python unless
+`TRANSLATION_PYTHON` names a separate environment with
+`requirements-translation.txt` installed. Install the translation packages in
+the launcher's default environment before the first batch run:
+
+```bash
+cd /home/ubuntu/Ry-SRT
+.venv/bin/python -m pip install --only-binary=:all: -r requirements-translation.txt
+./subtitle_all_en.sh
+```
+
+This was verified on the original host with Python 3.14.4, CTranslate2 4.9.5,
+Transformers 4.57.6, SentencePiece 0.2.3 and Sacremoses 0.2.0. The dependency check
+and a real local Japanese-to-English translation both passed. No PyTorch,
+TensorFlow or GPU packages are needed. The legacy `install-aio.sh` installer has
+its own Python version restrictions; these batch commands do not use it.
+
+If compatible binary wheels are unavailable for another host's Python, use a
+separate compatible Python environment and select it explicitly:
+
+```bash
+TRANSLATION_PYTHON=/absolute/path/to/translation-env/bin/python ./subtitle_all_en.sh
+```
+
+Prepare the native engine/Japanese model with `setup_tinyasr_ja.sh` and provide
+the converted CT2 model documented above. `RYSRT_CT2_MODEL` can select another
+local model directory. The batch checks dependencies and loads the translation
+model before transcription; it performs no downloads or installation itself.
+
+One video is processed at a time, with two CPU threads by default. A lock
+prevents simultaneous batch launches in the same checkout. Each attempted video
+prints a log path under `tinyasr_data/jobs/batch-en-*.log`; transcription also
+keeps its normal detailed progress log. Individual failures do not stop later
+videos. The final line reports generated/skipped/failed/planned counts, and the
+exit status is nonzero if any video fails. Ctrl+C stops processing and retains
+existing Japanese subtitles and partial files.
+
+Batch tests (without inference):
+
+```bash
+.venv/bin/python -m unittest discover -s tests -p test_subtitle_all_en.py -v
+bash -n subtitle_all_en.sh
+```
